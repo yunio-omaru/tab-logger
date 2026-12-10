@@ -387,7 +387,7 @@
       border: 1px solid #444;
       border-radius: 6px;
       padding: 6px 8px 8px 8px;
-      min-width: 148px;
+      min-width: 156px;
       box-sizing: border-box;
       flex-shrink: 0;
     }
@@ -440,13 +440,13 @@
     /* 指板グリッド (6弦 × [開放/ミュート列 + 5フレット列]) */
     .fretboard-grid {
       display: grid;
-      grid-template-columns: 20px repeat(5, 22px);
+      grid-template-columns: 22px repeat(5, 24px);
       gap: 0;
       margin-top: 4px;
       user-select: none;
     }
     .fb-cell {
-      height: 19px;
+      height: 20px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -454,7 +454,7 @@
       cursor: pointer;
     }
     .fb-open-col {
-      font-size: 0.78rem;
+      font-size: 0.72rem;
       font-weight: bold;
       color: #ccc;
       border-right: 2px solid #888;
@@ -481,13 +481,15 @@
       background: rgba(255, 255, 255, 0.12);
     }
     .fb-dot {
-      width: 13px;
-      height: 13px;
+      width: 17px;
+      height: 17px;
       border-radius: 50%;
       background: #f0f0f0;
       color: #111;
-      font-size: 0.65rem;
-      font-weight: bold;
+      font-size: 0.56rem;
+      font-weight: 800;
+      letter-spacing: -0.4px;
+      line-height: 1;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -505,7 +507,7 @@
     }
     .fb-fret-numbers {
       display: grid;
-      grid-template-columns: 20px repeat(5, 22px);
+      grid-template-columns: 22px repeat(5, 24px);
       font-size: 0.65rem;
       color: #888;
       text-align: center;
@@ -585,7 +587,7 @@
         border: 1px solid #999;
         border-radius: 5px;
         padding: 6px 8px;
-        width: 132px;
+        width: 142px;
         box-sizing: border-box;
         background: #fff !important;
         page-break-inside: avoid;
@@ -612,18 +614,18 @@
       }
       .print-fb-grid {
         display: grid;
-        grid-template-columns: 18px repeat(5, 20px);
+        grid-template-columns: 20px repeat(5, 21px);
         gap: 0;
       }
       .print-fb-cell {
-        height: 16px;
+        height: 17px;
         display: flex;
         align-items: center;
         justify-content: center;
         position: relative;
       }
       .print-fb-open {
-        font-size: 8.5pt;
+        font-size: 8pt;
         font-weight: bold;
         color: #111;
         border-right: 1.5px solid #444;
@@ -644,12 +646,14 @@
         z-index: 1;
       }
       .print-fb-dot {
-        width: 11px;
-        height: 11px;
+        width: 14px;
+        height: 14px;
         border-radius: 50%;
         background: #111 !important;
         color: #fff !important;
-        font-size: 7pt;
+        font-size: 5.5pt;
+        font-weight: bold;
+        letter-spacing: -0.3px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -664,7 +668,7 @@
       }
       .print-fb-nums {
         display: grid;
-        grid-template-columns: 18px repeat(5, 20px);
+        grid-template-columns: 20px repeat(5, 21px);
         font-size: 7pt;
         color: #555;
         text-align: center;
@@ -719,7 +723,7 @@
         </div>
         <div>
           <label for="song-tuning">チューニング：</label>
-          <input type="text" id="song-tuning" value="Standard">
+          <input type="text" id="song-tuning" value="Standard" oninput="refreshAllDiagramsInSong()">
         </div>
         <div>
           <label for="song-capo">capo：</label>
@@ -814,6 +818,54 @@ let isMouseDown = false;
 let startCell = null;
 let currentSelection = [];
 let copiedMatrix = [];
+
+// ==========================================
+// 🎵 指板の弦・フレットから実音名（E, A#, D, D# など）を算出
+// ==========================================
+function getSectionStringTuning(sec) {
+  if (sec && sec.parts && sec.parts.length > 0 && Array.isArray(sec.parts[0].tuning) && sec.parts[0].tuning.length >= 6) {
+    return sec.parts[0].tuning;
+  }
+  return DEFAULT_TUNING;
+}
+
+function getSectionStringTuningFromDOM(sCard) {
+  if (!sCard) return DEFAULT_TUNING;
+  const firstPart = sCard.querySelector('.part-card');
+  if (firstPart) {
+    const selects = firstPart.querySelectorAll('.string-select');
+    if (selects.length >= 6) {
+      return Array.from(selects).map(s => s.value);
+    }
+  }
+  return DEFAULT_TUNING;
+}
+
+function getSongTuningSemitoneShift(songTuningStr, strIdx) {
+  const t = (songTuningStr || "").toLowerCase().trim();
+  if (!t || t === "standard" || t === "レギュラー") return 0;
+  if (t.includes("半音下げ") || t.includes("half step") || t.includes("eb")) return -1;
+  if (t.includes("1音下げ") || t.includes("全音下げ") || t.includes("d standard")) return -2;
+  if (t.includes("1音半下げ") || t.includes("c# standard")) return -3;
+  if (t.includes("2音下げ") || t.includes("c standard")) return -4;
+  if (t.includes("drop d") || t.includes("ドロップd")) return strIdx === 5 ? -2 : 0;
+  if (t.includes("drop c#") || t.includes("drop db")) return strIdx === 5 ? -3 : -1;
+  if (t.includes("drop c")) return strIdx === 5 ? -4 : -2;
+  return 0;
+}
+
+function getNoteNameForDiagram(strIdx, fretVal, stringTuningArr, songTuningStr) {
+  if (typeof fretVal !== 'number' || fretVal < 0) return "";
+  const openNote = (stringTuningArr && stringTuningArr[strIdx]) ? stringTuningArr[strIdx] : DEFAULT_TUNING[strIdx];
+  const openIdx = parseNoteIndex(openNote);
+  const shift = getSongTuningSemitoneShift(songTuningStr, strIdx);
+  const finalIdx = (((openIdx + fretVal + shift) % 12) + 12) % 12;
+  return CHROMATIC_SCALE[finalIdx];
+}
+
+function refreshAllDiagramsInSong() {
+  document.querySelectorAll('.section-card').forEach(sCard => renderChordDiagrams(sCard));
+}
 
 // ==========================================
 // 🎸 コードフォーム規則データベース（Excel「コードフォーム表」準拠）
@@ -961,6 +1013,7 @@ function exportChordFormsToPDF() {
   sections.forEach(sec => {
     const diagrams = sec.chordDiagrams || [];
     if (diagrams.length === 0) return;
+    const stringTuning = getSectionStringTuning(sec);
 
     let cardsHtml = "";
     diagrams.forEach(item => {
@@ -973,9 +1026,10 @@ function exportChordFormsToPDF() {
         const isCustom = item.customEdited && item.customEdited[strIdx];
         const redDotClass = isCustom ? "custom-red" : "";
         const redTextClass = isCustom ? "print-custom-red-text" : "";
+        const noteLabel = getNoteNameForDiagram(strIdx, val, stringTuning, song.tuning);
 
         let openText = "";
-        if (val === 0) openText = "o";
+        if (val === 0) openText = noteLabel;
         else if (val === 'x') openText = "x";
 
         gridHtml += `<div class="print-fb-cell print-fb-open ${isNut ? 'is-nut' : ''} ${redTextClass}">${openText}</div>`;
@@ -983,7 +1037,7 @@ function exportChordFormsToPDF() {
         for (let fOff = 1; fOff <= 5; fOff++) {
           const cellAbsFret = baseFret + (fOff - 1);
           const isPressed = (typeof val === 'number' && val > 0 && val === cellAbsFret);
-          gridHtml += `<div class="print-fb-cell print-fb-fret">${isPressed ? `<div class="print-fb-dot ${redDotClass}">o</div>` : ''}</div>`;
+          gridHtml += `<div class="print-fb-cell print-fb-fret">${isPressed ? `<div class="print-fb-dot ${redDotClass}">${noteLabel}</div>` : ''}</div>`;
         }
       }
 
@@ -1084,6 +1138,7 @@ async function exportChordFormsToExcel() {
     for (const sec of sections) {
       const diagrams = sec.chordDiagrams || [];
       if (diagrams.length === 0) continue;
+      const stringTuning = getSectionStringTuning(sec);
 
       // セクション見出し行
       const secCell = ws.getCell(currentRow, 1);
@@ -1125,10 +1180,11 @@ async function exportChordFormsToExcel() {
             ws.getRow(r).height = 18;
             const val = item.frets[strIdx];
             const isCustom = item.customEdited && item.customEdited[strIdx];
+            const noteLabel = getNoteNameForDiagram(strIdx, val, stringTuning, song.tuning);
 
-            // 0列目: 開放(o) / ミュート(x)
+            // 0列目: 開放(実音名) / ミュート(x)
             const openCell = ws.getCell(r, startCol);
-            if (val === 0) openCell.value = 'o';
+            if (val === 0) openCell.value = noteLabel;
             else if (val === 'x') openCell.value = 'x';
             openCell.alignment = { horizontal: 'center', vertical: 'middle' };
             openCell.font = {
@@ -1148,10 +1204,10 @@ async function exportChordFormsToExcel() {
               const isPressed = (typeof val === 'number' && val > 0 && val === cellAbsFret);
 
               if (isPressed) {
-                fCell.value = 'o';
+                fCell.value = noteLabel;
                 fCell.font = {
                   name: 'Meiryo UI',
-                  size: 11,
+                  size: 10,
                   bold: true,
                   color: { argb: isCustom ? 'FFFF0000' : 'FF000000' }
                 };
@@ -1600,6 +1656,15 @@ function renderSectionUI(sec) {
 
   secContainer.appendChild(card);
 
+  const partsContainer = card.querySelector('.parts-container');
+  const currentTuning = getLastUsedTuning();
+  const parts = (sec.parts && sec.parts.length > 0) ? sec.parts : [{ id: "part_" + Date.now(), name: "gt1", tuning: currentTuning, grid: {} }];
+  
+  for (let pIdx = 0; pIdx < parts.length; pIdx++) {
+    const prevPart = (pIdx > 0) ? parts[pIdx - 1] : null;
+    renderPartUI(partsContainer, parts[pIdx], prevPart, totalSteps);
+  }
+
   if (sec.chordDiagrams && sec.chordDiagrams.length > 0) {
     card._diagramState = JSON.parse(JSON.stringify(sec.chordDiagrams));
   } else {
@@ -1614,15 +1679,6 @@ function renderSectionUI(sec) {
     }
   }
   renderChordDiagrams(card);
-
-  const partsContainer = card.querySelector('.parts-container');
-  const currentTuning = getLastUsedTuning();
-  const parts = (sec.parts && sec.parts.length > 0) ? sec.parts : [{ id: "part_" + Date.now(), name: "gt1", tuning: currentTuning, grid: {} }];
-  
-  for (let pIdx = 0; pIdx < parts.length; pIdx++) {
-    const prevPart = (pIdx > 0) ? parts[pIdx - 1] : null;
-    renderPartUI(partsContainer, parts[pIdx], prevPart, totalSteps);
-  }
 }
 
 // ==========================================
@@ -1817,6 +1873,10 @@ function renderChordDiagrams(sCard) {
     return;
   }
 
+  const stringTuning = getSectionStringTuningFromDOM(sCard);
+  const songTuningEl = document.getElementById('song-tuning');
+  const songTuningStr = songTuningEl ? songTuningEl.value : "Standard";
+
   let html = "";
   state.forEach((item, dIdx) => {
     const baseFret = item.baseFret || 1;
@@ -1827,17 +1887,19 @@ function renderChordDiagrams(sCard) {
       const val = item.frets[strIdx];
       const isCustom = item.customEdited && item.customEdited[strIdx];
       const redClass = isCustom ? "custom-red" : "";
+      const noteLabel = getNoteNameForDiagram(strIdx, val, stringTuning, songTuningStr);
 
       let openText = "";
-      if (val === 0) openText = "o";
+      if (val === 0) openText = noteLabel;
       else if (val === 'x') openText = "x";
 
-      gridHtml += `<div class="fb-cell fb-open-col ${isNut ? 'is-nut' : ''}" onclick="toggleFretboardCell('${secId}', ${dIdx}, ${strIdx}, 0)" title="タップで開放(o)/ミュート(x)切替"><span class="fb-open-mark ${redClass}">${openText}</span></div>`;
+      gridHtml += `<div class="fb-cell fb-open-col ${isNut ? 'is-nut' : ''}" onclick="toggleFretboardCell('${secId}', ${dIdx}, ${strIdx}, 0)" title="タップで開放(${getNoteNameForDiagram(strIdx, 0, stringTuning, songTuningStr)})/ミュート(x)切替"><span class="fb-open-mark ${redClass}">${openText}</span></div>`;
 
       for (let fOff = 1; fOff <= 5; fOff++) {
         const cellAbsFret = baseFret + (fOff - 1);
         const isPressed = (typeof val === 'number' && val > 0 && val === cellAbsFret);
-        gridHtml += `<div class="fb-cell fb-fret-col" onclick="toggleFretboardCell('${secId}', ${dIdx}, ${strIdx}, ${fOff})" title="${strIdx + 1}弦 ${cellAbsFret}F をタップ">${isPressed ? `<div class="fb-dot ${redClass}">o</div>` : ''}</div>`;
+        const cellNote = getNoteNameForDiagram(strIdx, cellAbsFret, stringTuning, songTuningStr);
+        gridHtml += `<div class="fb-cell fb-fret-col" onclick="toggleFretboardCell('${secId}', ${dIdx}, ${strIdx}, ${fOff})" title="${strIdx + 1}弦 ${cellAbsFret}F (${cellNote}) をタップ">${isPressed ? `<div class="fb-dot ${redClass}">${noteLabel}</div>` : ''}</div>`;
       }
     }
 
@@ -1908,7 +1970,7 @@ function renderPartUI(partsContainer, part, prevPart = null, totalSteps = 8) {
         ＜<input type="text" class="part-name-input" value="${part.name || 'gt1'}">＞
         <button type="button" class="btn-secondary btn-sm" onclick="appendStringBottom('${partId}')">＋ 最下部に弦追加</button>
       </div>
-      <button type="button" class="btn-danger btn-sm" onclick="this.closest('.part-card').remove()">パート削除</button>
+      <button type="button" class="btn-danger btn-sm" onclick="removePartCard(this)">パート削除</button>
     </div>
 
     <div class="tab-grid-wrapper">
@@ -1922,6 +1984,12 @@ function renderPartUI(partsContainer, part, prevPart = null, totalSteps = 8) {
   `;
 
   partsContainer.appendChild(partCard);
+}
+
+function removePartCard(btnEl) {
+  const sCard = btnEl.closest('.section-card');
+  btnEl.closest('.part-card').remove();
+  if (sCard) renderChordDiagrams(sCard);
 }
 
 function createStringRowHtml(sIdx, stringNote, part, prevPart, totalSteps = 8) {
@@ -1949,7 +2017,7 @@ function createStringRowHtml(sIdx, stringNote, part, prevPart, totalSteps = 8) {
     <tr>
       <td class="string-control-td">
         <button type="button" class="btn-icon-danger" onclick="removeSpecificRow(this)" title="この弦を削除">✕</button>
-        <select class="string-select">
+        <select class="string-select" onchange="handleStringTuningChange(this)">
           ${createNoteOptionsHtml(stringNote)}
         </select>
         <button type="button" class="btn-icon-add" onclick="insertStringRow(this)" title="ここに弦を挿入">＋</button>
@@ -1957,6 +2025,11 @@ function createStringRowHtml(sIdx, stringNote, part, prevPart, totalSteps = 8) {
       ${tds}
     </tr>
   `;
+}
+
+function handleStringTuningChange(selectEl) {
+  const sCard = selectEl.closest('.section-card');
+  if (sCard) renderChordDiagrams(sCard);
 }
 
 function checkAndExpandColumns(inputEl) {
@@ -2391,6 +2464,7 @@ function insertStringRow(btnEl) {
     } else {
       tr.parentNode.insertBefore(newTr, tr.nextSibling);
     }
+    if (sCard) renderChordDiagrams(sCard);
   }
 }
 
@@ -2404,10 +2478,12 @@ function appendStringBottom(partId) {
   const newTr = document.createElement('tr');
   newTr.innerHTML = createStringRowHtml(0, "E", null, null, totalSteps);
   tbody.appendChild(newTr);
+  if (sCard) renderChordDiagrams(sCard);
 }
 
 function removeSpecificRow(btnEl) {
   const tr = btnEl.closest('tr');
+  const sCard = btnEl.closest('.section-card');
   const tbody = tr.parentNode;
   if (tbody.querySelectorAll('tr').length <= 1) {
     alert("パートには少なくとも1本の弦が必要です");
@@ -2415,6 +2491,7 @@ function removeSpecificRow(btnEl) {
   }
   if (confirm("この弦を削除しますか？")) {
     tr.remove();
+    if (sCard) renderChordDiagrams(sCard);
   }
 }
 
