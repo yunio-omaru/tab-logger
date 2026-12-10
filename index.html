@@ -16,7 +16,7 @@
       --text-muted: #aaaaaa;
       --accent-color: #f39c12;
       --border-color: #3e3e3e;
-      --select-bg: rgba(74, 144, 226, 0.4);
+      --select-bg: rgba(74, 144, 226, 0.35);
       --select-border: #4a90e2;
     }
     body {
@@ -245,6 +245,20 @@
       min-width: 100px !important;
       max-width: 100px !important;
     }
+    .chord-input {
+      cursor: grab;
+    }
+    .chord-input:active {
+      cursor: grabbing;
+    }
+    th.chord-drag-source {
+      background-color: rgba(243, 156, 18, 0.25) !important;
+    }
+    th.chord-drag-over {
+      outline: 2px solid var(--accent-color) !important;
+      background-color: rgba(243, 156, 18, 0.45) !important;
+      z-index: 6;
+    }
 
     /* 🎵 Tab枠 (70px固定) */
     .tab-cell-col {
@@ -307,12 +321,13 @@
       font-size: 0.8rem;
       font-weight: bold;
       box-sizing: border-box;
-      user-select: text;
+      user-select: none;
       padding: 0;
     }
     .tab-input:focus {
       outline: 2px solid var(--primary-color);
       background-color: rgba(74, 144, 226, 0.2);
+      user-select: text;
     }
 
     td.selected-cell {
@@ -824,9 +839,12 @@ let currentSongId = null;
 const DEFAULT_TUNING = ["e", "B", "G", "D", "A", "E"];
 
 let isMouseDown = false;
+let isDraggingTab = false;
 let startCell = null;
 let currentSelection = [];
 let copiedMatrix = [];
+
+let draggedChordInfo = null;
 
 // ==========================================
 // 🎵 指板の弦・フレットから実音名（E, A#, D, D# など）を算出
@@ -1127,15 +1145,13 @@ async function exportChordFormsToExcel() {
     const workbook = new ExcelJS.Workbook();
     const ws = workbook.addWorksheet('コードフォーム表');
 
-    // 列幅の設定（1カード = 6列[開放/ミュート列 + 5フレット列] + 1列余白 = 7列単位で横に最大4カード配置）
     const CARDS_PER_ROW = 4;
-    const COLS_PER_CARD = 7; // 6列 + 区切り1列
+    const COLS_PER_CARD = 7;
     for (let i = 1; i <= CARDS_PER_ROW * COLS_PER_CARD; i++) {
       const mod = (i - 1) % COLS_PER_CARD;
       ws.getColumn(i).width = (mod === 6) ? 2.5 : 4.2;
     }
 
-    // 曲ヘッダー情報
     ws.getCell(1, 1).value = `${song.artist ? song.artist + ' / ' : ''}${song.title || '無題の曲'} - コードフォーム一覧`;
     ws.getCell(1, 1).font = { name: 'Meiryo UI', size: 14, bold: true };
 
@@ -1149,7 +1165,6 @@ async function exportChordFormsToExcel() {
       if (diagrams.length === 0) continue;
       const stringTuning = getSectionStringTuning(sec);
 
-      // セクション見出し行
       const secCell = ws.getCell(currentRow, 1);
       secCell.value = `■ ${sec.name || 'セクション'}`;
       secCell.font = { name: 'Meiryo UI', size: 11, bold: true, color: { argb: 'FF1F4E78' } };
@@ -1159,7 +1174,6 @@ async function exportChordFormsToExcel() {
       }
       currentRow += 1;
 
-      // ダイアグラムを4つずつ横に並べて描画
       for (let idx = 0; idx < diagrams.length; idx += CARDS_PER_ROW) {
         const rowChunk = diagrams.slice(idx, idx + CARDS_PER_ROW);
         const headerRow = currentRow;
@@ -1168,14 +1182,12 @@ async function exportChordFormsToExcel() {
           const startCol = cIdx * COLS_PER_CARD + 1;
           const baseFret = item.baseFret || 1;
 
-          // コード名セル（黄色ハイライト・Excel要件定義準拠）
           const nameCell = ws.getCell(headerRow, startCol);
           nameCell.value = item.chordName || '';
           nameCell.font = { name: 'Meiryo UI', size: 11, bold: true };
           nameCell.alignment = { horizontal: 'center', vertical: 'middle' };
           nameCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
 
-          // 開始フレット番号（2F以上の場合に表示）
           if (baseFret > 1) {
             const fretLabelCell = ws.getCell(headerRow, startCol + 1);
             fretLabelCell.value = baseFret;
@@ -1183,7 +1195,6 @@ async function exportChordFormsToExcel() {
             fretLabelCell.alignment = { horizontal: 'center', vertical: 'middle' };
           }
 
-          // 1弦〜6弦のグリッド描画（6行 × 6列）
           for (let strIdx = 0; strIdx < 6; strIdx++) {
             const r = headerRow + 1 + strIdx;
             ws.getRow(r).height = 18;
@@ -1191,7 +1202,6 @@ async function exportChordFormsToExcel() {
             const isCustom = item.customEdited && item.customEdited[strIdx];
             const noteLabel = getNoteNameForDiagram(strIdx, val, stringTuning, song.tuning);
 
-            // 0列目: 開放(実音名) / ミュート(x)
             const openCell = ws.getCell(r, startCol);
             if (val === 0) openCell.value = noteLabel;
             else if (val === 'x') openCell.value = 'x';
@@ -1206,7 +1216,6 @@ async function exportChordFormsToExcel() {
               right: { style: baseFret === 1 ? 'thick' : 'medium', color: { argb: 'FF000000' } }
             };
 
-            // 1〜5フレット列
             for (let fOff = 1; fOff <= 5; fOff++) {
               const cellAbsFret = baseFret + (fOff - 1);
               const fCell = ws.getCell(r, startCol + fOff);
@@ -1231,7 +1240,6 @@ async function exportChordFormsToExcel() {
             }
           }
 
-          // 最下部にフレット番号ガイド行
           const numRow = headerRow + 7;
           ws.getRow(numRow).height = 15;
           for (let fOff = 0; fOff < 5; fOff++) {
@@ -1282,6 +1290,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadFromSpreadsheet();
   setupGlobalCopyPasteEvents();
   setupTabExcelKeyboardNavigation();
+  setupChordDragAndDrop();
   loadGitHubConfig();
 });
 
@@ -1616,13 +1625,13 @@ function renderSectionUI(sec) {
   for (let i = 0; i < totalSteps; i++) {
     chordCols += '<col class="chord-col">';
     const val = (sec.chords && sec.chords[i]) ? sec.chords[i] : "";
-    chordThs += `<th class="chord-th"><div class="tab-input-wrapper"><input type="text" class="tab-input chord-input" data-step="${i}" placeholder="コード" value="${val}" oninput="handleChordInput(this); checkAndExpandColumns(this)"></div></th>`;
+    chordThs += `<th class="chord-th"><div class="tab-input-wrapper"><input type="text" class="tab-input chord-input" draggable="true" data-step="${i}" placeholder="コード" value="${escapeHtml(val)}" oninput="handleChordInput(this); checkAndExpandColumns(this)"></div></th>`;
   }
 
   card.innerHTML = `
     <div class="part-header" style="margin-bottom:12px;">
       <div style="display:flex; align-items:center;">
-        <input type="text" class="section-name" value="${sec.name || '新規セクション'}" style="font-weight:bold; font-size:1.05rem; width:50%;">
+        <input type="text" class="section-name" value="${escapeHtml(sec.name || '新規セクション')}" style="font-weight:bold; font-size:1.05rem; width:50%;">
         <span class="key-badge" id="key-badge-${secId}">Key: ?</span>
       </div>
       <div class="section-actions">
@@ -1650,7 +1659,7 @@ function renderSectionUI(sec) {
     <!-- 🎸 コードフォーム（ダイアグラム）表示エリア -->
     <div class="chord-diagrams-area">
       <div class="chord-diagrams-header">
-        <span>🎸 コードフォーム（コード入力で自動表示 / タップで赤点編集 / ▼で別フォーム切替）</span>
+        <span>🎸 コードフォーム（コード入力で自動表示 / ドラッグで前後移動 / タップで赤点編集）</span>
         <button type="button" class="btn-secondary btn-sm" style="padding:2px 8px; font-size:0.75rem;" onclick="addManualDiagramCard('${secId}')">＋ 空の指板を追加</button>
       </div>
       <div class="chord-diagrams-list" id="diagrams-list-${secId}"></div>
@@ -1664,7 +1673,7 @@ function renderSectionUI(sec) {
 
     <div style="margin-top: 10px;">
       <label style="font-size:0.8rem; color:var(--text-muted);">奏法メモ：</label>
-      <input type="text" class="section-memo" placeholder="例: 3ピッキング目からチョーキング" value="${sec.memo || ''}">
+      <input type="text" class="section-memo" placeholder="例: 3ピッキング目からチョーキング" value="${escapeHtml(sec.memo || '')}">
     </div>
   `;
 
@@ -1693,6 +1702,131 @@ function renderSectionUI(sec) {
     }
   }
   renderChordDiagrams(card);
+}
+
+// ==========================================
+// 🔀 コードセルのドラッグ＆ドロップ並び替え機能
+// ==========================================
+function clearChordDragHighlights() {
+  document.querySelectorAll('th.chord-drag-source, th.chord-drag-over').forEach(th => {
+    th.classList.remove('chord-drag-source', 'chord-drag-over');
+  });
+}
+
+function setupChordDragAndDrop() {
+  document.addEventListener('dragstart', (e) => {
+    const inp = e.target.closest ? e.target.closest('.chord-input') : null;
+    if (!inp) return;
+    const sCard = inp.closest('.section-card');
+    if (!sCard) return;
+
+    const fromStep = parseInt(inp.dataset.step, 10);
+    draggedChordInfo = {
+      secId: sCard.dataset.sectionId,
+      fromStep: fromStep,
+      value: inp.value
+    };
+
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try {
+        e.dataTransfer.setData('text/plain', inp.value || '');
+      } catch (_) {}
+    }
+
+    clearChordDragHighlights();
+    const sourceTh = inp.closest('th.chord-th');
+    if (sourceTh) sourceTh.classList.add('chord-drag-source');
+  });
+
+  document.addEventListener('dragover', (e) => {
+    if (!draggedChordInfo) return;
+    const targetInp = e.target.closest ? e.target.closest('.chord-input') : null;
+    if (!targetInp) return;
+    const sCard = targetInp.closest('.section-card');
+    if (!sCard || sCard.dataset.sectionId !== draggedChordInfo.secId) return;
+
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+    document.querySelectorAll('th.chord-drag-over').forEach(th => th.classList.remove('chord-drag-over'));
+    const targetTh = targetInp.closest('th.chord-th');
+    if (targetTh && targetTh !== targetInp.closest('tr').querySelector(`th.chord-th:nth-child(${draggedChordInfo.fromStep + 2})`)) {
+      targetTh.classList.add('chord-drag-over');
+    }
+  });
+
+  document.addEventListener('drop', (e) => {
+    if (!draggedChordInfo) return;
+    const targetInp = e.target.closest ? e.target.closest('.chord-input') : null;
+    if (!targetInp) return;
+    const sCard = targetInp.closest('.section-card');
+    if (!sCard || sCard.dataset.sectionId !== draggedChordInfo.secId) return;
+
+    e.preventDefault();
+    const fromStep = draggedChordInfo.fromStep;
+    const toStep = parseInt(targetInp.dataset.step, 10);
+    draggedChordInfo = null;
+    clearChordDragHighlights();
+
+    if (isNaN(fromStep) || isNaN(toStep) || fromStep === toStep) return;
+
+    moveChordInSection(sCard, fromStep, toStep);
+  });
+
+  document.addEventListener('dragend', () => {
+    draggedChordInfo = null;
+    clearChordDragHighlights();
+  });
+}
+
+function moveChordInSection(sCard, fromStep, toStep) {
+  const chordInputs = Array.from(sCard.querySelectorAll('.chord-input'));
+  if (fromStep < 0 || fromStep >= chordInputs.length || toStep < 0 || toStep >= chordInputs.length) return;
+
+  const vals = chordInputs.map(inp => inp.value);
+  const movedVal = vals.splice(fromStep, 1)[0];
+  vals.splice(toStep, 0, movedVal);
+
+  // 必要に応じて列を拡張
+  let neededLen = vals.length;
+  for (let i = vals.length - 1; i >= 0; i--) {
+    if (vals[i] && vals[i].trim() !== "") {
+      if (i === neededLen - 1) {
+        expandSectionStep(sCard, neededLen);
+        neededLen++;
+      }
+      break;
+    }
+  }
+
+  const updatedInputs = Array.from(sCard.querySelectorAll('.chord-input'));
+  updatedInputs.forEach((inp, idx) => {
+    inp.value = vals[idx] || "";
+  });
+
+  // 紐づくコードダイアグラムの linkedStep も追従させる
+  if (sCard._diagramState && sCard._diagramState.length > 0) {
+    sCard._diagramState.forEach(d => {
+      if (d.linkedStep === null || d.linkedStep === undefined || d.isClone) return;
+      if (d.linkedStep === fromStep) {
+        d.linkedStep = toStep;
+      } else if (fromStep < toStep && d.linkedStep > fromStep && d.linkedStep <= toStep) {
+        d.linkedStep -= 1;
+      } else if (fromStep > toStep && d.linkedStep >= toStep && d.linkedStep < fromStep) {
+        d.linkedStep += 1;
+      }
+    });
+
+    // linkedStep 順に並べ替え
+    sCard._diagramState.sort((a, b) => {
+      const sa = (a.linkedStep === null || a.linkedStep === undefined) ? 9999 : a.linkedStep;
+      const sb = (b.linkedStep === null || b.linkedStep === undefined) ? 9999 : b.linkedStep;
+      return sa - sb;
+    });
+  }
+
+  renderChordDiagrams(sCard);
 }
 
 // ==========================================
@@ -2004,7 +2138,7 @@ function renderPartUI(partsContainer, part, prevPart = null, totalSteps = 8) {
   partCard.innerHTML = `
     <div class="part-header">
       <div>
-        ＜<input type="text" class="part-name-input" value="${part.name || 'gt1'}">＞
+        ＜<input type="text" class="part-name-input" value="${escapeHtml(part.name || 'gt1')}">＞
         <button type="button" class="btn-secondary btn-sm" onclick="appendStringBottom('${partId}')">＋ 最下部に弦追加</button>
       </div>
       <button type="button" class="btn-danger btn-sm" onclick="removePartCard(this)">パート削除</button>
@@ -2043,8 +2177,8 @@ function createStringRowHtml(sIdx, stringNote, part, prevPart, totalSteps = 8) {
     tds += `
       <td class="tab-cell">
         <div class="tab-input-wrapper">
-          <div class="tab-ghost">${ghostVal}</div>
-          <input type="text" class="tab-input" data-step="${step}" value="${val}" onchange="formatCapoInput(this)" oninput="updateGhostGuide(this); checkAndExpandColumns(this);">
+          <div class="tab-ghost">${escapeHtml(ghostVal)}</div>
+          <input type="text" class="tab-input" data-step="${step}" value="${escapeHtml(val)}" onchange="formatCapoInput(this)" oninput="updateGhostGuide(this); checkAndExpandColumns(this);">
         </div>
       </td>
     `;
@@ -2094,7 +2228,7 @@ function expandSectionStep(sCard, newStepIdx) {
   const chordRow = sCard.querySelector('.chord-header-row');
   const th = document.createElement('th');
   th.className = "chord-th";
-  th.innerHTML = `<div class="tab-input-wrapper"><input type="text" class="tab-input chord-input" data-step="${newStepIdx}" placeholder="コード" value="" oninput="handleChordInput(this); checkAndExpandColumns(this)"></div>`;
+  th.innerHTML = `<div class="tab-input-wrapper"><input type="text" class="tab-input chord-input" draggable="true" data-step="${newStepIdx}" placeholder="コード" value="" oninput="handleChordInput(this); checkAndExpandColumns(this)"></div>`;
   chordRow.appendChild(th);
 
   const partCards = sCard.querySelectorAll('.part-card');
@@ -2325,6 +2459,11 @@ function setupTabExcelKeyboardNavigation() {
     const inp = e.target;
     if (!inp || !inp.classList || !inp.classList.contains('tab-input') || inp.classList.contains('chord-input')) return;
     inp.dataset.freshFocus = "true";
+    const td = inp.closest('td.tab-cell');
+    if (td && !isDraggingTab) {
+      clearSelection();
+      selectCellRange(td, td);
+    }
     setTimeout(() => {
       if (document.activeElement === inp && typeof inp.select === 'function') {
         inp.select();
@@ -2359,7 +2498,6 @@ function setupTabExcelKeyboardNavigation() {
       else if (e.key === 'ArrowLeft') nextC = cIdx - 1;
       else if (e.key === 'ArrowRight') {
         nextC = cIdx + 1;
-        // 右端のステップを超える場合は列を自動拡張
         if (nextC >= tr.cells.length) {
           checkAndExpandColumns(inp);
           nextC = Math.min(nextC, tr.cells.length - 1);
@@ -2372,6 +2510,8 @@ function setupTabExcelKeyboardNavigation() {
           const targetTd = targetRow.cells[nextC];
           const targetInput = targetTd ? targetTd.querySelector('.tab-input') : null;
           if (targetInput) {
+            clearSelection();
+            selectCellRange(targetTd, targetTd);
             targetInput.focus();
             if (typeof targetInput.select === 'function') targetInput.select();
           }
@@ -2380,7 +2520,7 @@ function setupTabExcelKeyboardNavigation() {
       return;
     }
 
-    // 数字キー押下時は既存の "-" や初期値を上書きしやすくする
+    // 数字キー押下時は既存の "-" や初期値を上書き
     if (/^[0-9]$/.test(e.key)) {
       const isFresh = inp.dataset.freshFocus === "true" || inp.value === "-" || inp.value === "";
       if (isFresh) {
@@ -2405,11 +2545,16 @@ function setupTabExcelKeyboardNavigation() {
   });
 }
 
+// ==========================================
+// 📋 TAB譜 ドラッグ範囲選択＆コピー＆ペースト
+// ==========================================
 function setupGlobalCopyPasteEvents() {
   document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
     const cell = e.target.closest('td.tab-cell');
     if (cell) {
       isMouseDown = true;
+      isDraggingTab = false;
       startCell = cell;
       clearSelection();
       selectCellRange(startCell, cell);
@@ -2420,25 +2565,52 @@ function setupGlobalCopyPasteEvents() {
     }
   });
 
-  document.addEventListener('mouseover', (e) => {
+  document.addEventListener('mousemove', (e) => {
     if (!isMouseDown || !startCell) return;
     const cell = e.target.closest('td.tab-cell');
     if (cell && cell.closest('tbody') === startCell.closest('tbody')) {
+      if (cell !== startCell) {
+        isDraggingTab = true;
+        // ドラッグ中はテキスト選択が走らないようフォーカスを外す
+        if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('tab-input')) {
+          document.activeElement.blur();
+        }
+        if (window.getSelection) {
+          window.getSelection().removeAllRanges();
+        }
+      }
       selectCellRange(startCell, cell);
     }
   });
 
-  document.addEventListener('mouseup', () => {
+  document.addEventListener('mouseup', (e) => {
+    if (isMouseDown && startCell && !isDraggingTab) {
+      // ドラッグではなく単なるクリックの場合はセル内inputにフォーカス
+      const clickedInp = startCell.querySelector('.tab-input');
+      if (clickedInp && document.activeElement !== clickedInp) {
+        clickedInp.focus();
+      }
+    }
     isMouseDown = false;
+    setTimeout(() => { isDraggingTab = false; }, 0);
   });
 
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-      if (currentSelection.length > 0) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+      // 複数セル選択中、または入力欄でテキスト範囲選択がない場合はグリッドコピーを優先
+      const activeEl = document.activeElement;
+      const hasPartialTextSelection = activeEl &&
+        typeof activeEl.selectionStart === 'number' &&
+        typeof activeEl.selectionEnd === 'number' &&
+        activeEl.selectionEnd > activeEl.selectionStart &&
+        currentSelection.length <= 1;
+
+      if (!hasPartialTextSelection && currentSelection.length > 0) {
         copySelectionToClipboard();
+        e.preventDefault();
       }
     }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       if (currentSelection.length > 0 && copiedMatrix.length > 0) {
         pasteClipboardToSelection();
         e.preventDefault();
@@ -2457,12 +2629,17 @@ function clearSelection() {
 function selectCellRange(cellA, cellB) {
   clearSelection();
   const tbody = cellA.closest('tbody');
+  if (!tbody) return;
   const rows = Array.from(tbody.querySelectorAll('tr'));
 
-  const rowA = cellA.closest('tr').rowIndex;
+  const trA = cellA.closest('tr');
+  const trB = cellB.closest('tr');
+  const rowA = rows.indexOf(trA);
+  const rowB = rows.indexOf(trB);
   const colA = cellA.cellIndex;
-  const rowB = cellB.closest('tr').rowIndex;
   const colB = cellB.cellIndex;
+
+  if (rowA < 0 || rowB < 0) return;
 
   const minRow = Math.min(rowA, rowB);
   const maxRow = Math.max(rowA, rowB);
@@ -2485,14 +2662,18 @@ function copySelectionToClipboard() {
   copiedMatrix = [];
   if (currentSelection.length === 0) return;
 
+  const tbody = currentSelection[0].closest('tbody');
+  const rows = tbody ? Array.from(tbody.querySelectorAll('tr')) : [];
+
   const rowMap = {};
   for (const td of currentSelection) {
-    const rIdx = td.closest('tr').rowIndex;
+    const rIdx = rows.indexOf(td.closest('tr'));
+    if (rIdx < 0) continue;
     if (!rowMap[rIdx]) rowMap[rIdx] = [];
     rowMap[rIdx].push(td);
   }
 
-  const sortedRowKeys = Object.keys(rowMap).sort((a,b) => a - b);
+  const sortedRowKeys = Object.keys(rowMap).map(Number).sort((a,b) => a - b);
   for (const rKey of sortedRowKeys) {
     const tds = rowMap[rKey].sort((a,b) => a.cellIndex - b.cellIndex);
     const rowValues = tds.map(td => {
@@ -2508,10 +2689,29 @@ function pasteClipboardToSelection() {
 
   const startTd = currentSelection[0];
   const tbody = startTd.closest('tbody');
+  if (!tbody) return;
   const rows = Array.from(tbody.querySelectorAll('tr'));
 
-  const startRowIdx = startTd.closest('tr').rowIndex;
+  const startRowIdx = rows.indexOf(startTd.closest('tr'));
   const startColIdx = startTd.cellIndex;
+  if (startRowIdx < 0) return;
+
+  // 貼り付け先の横幅が足りない場合は列を拡張
+  const maxPasteCols = copiedMatrix.reduce((m, r) => Math.max(m, r.length), 0);
+  const sCard = startTd.closest('.section-card');
+  if (sCard) {
+    const firstRow = rows[0];
+    const neededEndCellIndex = startColIdx + maxPasteCols - 1;
+    let currentCellCount = firstRow ? firstRow.cells.length : 0;
+    while (currentCellCount <= neededEndCellIndex) {
+      const chordRow = sCard.querySelector('.chord-header-row');
+      const currentTotalSteps = chordRow ? (chordRow.querySelectorAll('th').length - 1) : 0;
+      expandSectionStep(sCard, currentTotalSteps);
+      currentCellCount = rows[0].cells.length;
+    }
+  }
+
+  const nextSelection = [];
 
   for (let r = 0; r < copiedMatrix.length; r++) {
     const targetRowIdx = startRowIdx + r;
@@ -2529,12 +2729,20 @@ function pasteClipboardToSelection() {
         const inp = td.querySelector('.tab-input');
         if (inp) {
           inp.value = rowData[c];
-          formatCapoInput(inp);
+          inp.dataset.freshFocus = "true";
           updateGhostGuide(inp);
-          checkAndExpandColumns(inp);
         }
+        nextSelection.push(td);
       }
     }
+  }
+
+  if (nextSelection.length > 0) {
+    clearSelection();
+    nextSelection.forEach(td => {
+      td.classList.add('selected-cell');
+      currentSelection.push(td);
+    });
   }
 }
 
